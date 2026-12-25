@@ -44,7 +44,7 @@ for distribution_name in APPROVED_DISTRIBUTIONS:
         raise RuntimeError(f'Refusing metadata for {distribution_name} outside .deps')
     datas.extend(metadata)
 
-hiddenimports = []
+hiddenimports = ['ids_tls']
 for module_name in APPROVED_CONTROLLED_MODULES:
     hiddenimports.append(module_name)
     hiddenimports.extend(collect_submodules(

@@ -923,7 +923,7 @@ def build_format_selector(profile_name, height=None):
             f'best{height_filter}[ext=mp4][vcodec^=h264][acodec^=aac]/'
             f'bestvideo{height_filter}[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a][acodec^=mp4a]/'
             f'bestvideo{height_filter}[ext=mp4][vcodec^=h264]+bestaudio[ext=m4a][acodec^=aac]/'
-            f'bestvideo{height_filter}+bestaudio/best{height_filter}/best'
+            f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
         )
     if profile.extension == 'webm':
         return (
@@ -932,9 +932,9 @@ def build_format_selector(profile_name, height=None):
             f'bestvideo{height_filter}[ext=webm][vcodec^=vp9]+bestaudio[ext=webm][acodec^=opus]/'
             f'bestvideo{height_filter}[ext=webm][vcodec^=vp8]+bestaudio[ext=webm][acodec^=vorbis]/'
             f'bestvideo{height_filter}[ext=webm][vcodec^=av01]+bestaudio[ext=webm][acodec^=opus]/'
-            f'bestvideo{height_filter}+bestaudio/best{height_filter}/best'
+            f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
         )
-    return f'bestvideo{height_filter}+bestaudio/best{height_filter}/best'
+    return f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
 
 
 def build_download_options(profile_name, outtmpl, height=None, metadata=None,
@@ -1167,6 +1167,13 @@ def clean_error_summary(value, limit=400):
 
 
 def customer_extraction_error(error):
+    message = str(error or '')
+    if re.search(r'(?i)(?:requested format is not available|no video formats found)', message):
+        return ('The site did not offer a compatible playable stream. '
+                'Refresh the media details and choose an available format or resolution.')
+    if re.search(r'(?i)(?:curl: \(77\)|error setting certificate verify locations)', message):
+        return ('The HTTPS certificate bundle could not be loaded. '
+                'Restart I-DS and use the repaired installer if this repeats. TLS verification remains enabled.')
     if is_authentication_extraction_error(error):
         return (
             'This media requires sign-in or returned no public formats. '
