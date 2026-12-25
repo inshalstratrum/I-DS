@@ -91,3 +91,56 @@ def test_split_audio_with_unknown_codec_does_not_force_lower_combined_stream():
         result = ydl._select_formats(formats, ydl.build_format_selector(studio.build_format_selector("MP4", 720)))
     assert result[0]["format_id"] == "high+aud"
     assert result[0]["height"] == 720
+
+
+def test_http_refusal_after_progress_preserves_partial_and_primary_error(tmp_path, monkeypatch):
+    attempts = []
+    partial = tmp_path / "fixture-12345678.f1.mp4.part"
+    payload = b"synthetic partial"
+    class FakeYDL:
+        def __init__(self, options): self.options = options
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def extract_info(self, url, download):
+            attempts.append(self.options)
+            partial.write_bytes(payload)
+            self.options["progress_hooks"][0]({
+                "status": "downloading", "downloaded_bytes": len(payload),
+                "total_bytes": 1024, "tmpfilename": str(partial),
+                "filename": str(partial.with_suffix("")),
+            })
+            raise RuntimeError("HTTP Error 403: Forbidden")
+    monkeypatch.setattr(studio.yt_dlp, "YoutubeDL", FakeYDL)
+    worker = studio.DownloadThread("12345678", "https://www.youtube.com/watch?v=synthetic",
+                                   str(tmp_path / "fixture-12345678.%(ext)s"), "", "MP4", save_dir=tmp_path)
+    finished = []
+    worker.finished.connect(lambda *args: finished.append(args))
+    worker.run()
+    assert len(attempts) == 1
+    assert finished[0][1] is False
+    assert "HTTP 403" in finished[0][2] and "Transfer stopped" in finished[0][2]
+    assert "compatible playable stream" not in finished[0][2]
+    assert partial.read_bytes() == payload and str(partial) in worker.temporary_paths
+
+
+def test_failed_bounded_retry_retains_initial_error(tmp_path, monkeypatch):
+    attempts = []
+    class FakeYDL:
+        def __init__(self, options): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def extract_info(self, url, download):
+            attempts.append(url)
+            if len(attempts) == 1:
+                raise RuntimeError("HTTP Error 403: Forbidden")
+            raise RuntimeError("Requested format is not available")
+    monkeypatch.setattr(studio.yt_dlp, "YoutubeDL", FakeYDL)
+    worker = studio.DownloadThread("12345678", "https://www.youtube.com/watch?v=synthetic",
+                                   str(tmp_path / "fixture-12345678.%(ext)s"), "", "MP4", save_dir=tmp_path)
+    finished = []
+    worker.finished.connect(lambda *args: finished.append(args))
+    worker.run()
+    assert len(attempts) == 2
+    assert finished[0][1] is False
+    assert "HTTP 403" in finished[0][2] and "Alternate attempt also failed" in finished[0][2]
+    assert "compatible playable stream" in finished[0][2]

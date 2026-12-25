@@ -103,7 +103,7 @@ from PyQt6.QtWidgets import (
     QWidget, QGridLayout, QCheckBox, QTextEdit, QInputDialog,
     QHBoxLayout, QVBoxLayout, QStackedWidget, QFrame, QSizePolicy, QToolButton
 )
-from PyQt6.QtCore import QThread, pyqtSignal, Qt, QEvent, QUrl, QObject, QTimer, QStandardPaths, QSize
+from PyQt6.QtCore import QThread, pyqtSignal, Qt, QEvent, QUrl, QObject, QTimer, QStandardPaths, QSize, QLockFile
 from PyQt6.QtGui import QIcon, QAction, QFont, QClipboard, QPixmap, QDesktopServices, QCursor
 from ids_ui_components import icon as ids_icon, make_banner, make_empty_state, UI_POLISH_QSS
 
@@ -1183,6 +1183,8 @@ def customer_extraction_error(error):
     if re.search(r'(?i)(?:requested format is not available|no video formats found)', message):
         return ('The site did not offer a compatible playable stream. '
                 'Refresh the media details and choose an available format or resolution.')
+    if re.search(r'(?i)\bHTTP Error 403\b', message):
+        return 'The server refused the transfer (HTTP 403). Check whether the source permits this download.'
     if re.search(r'(?i)(?:curl: \(77\)|error setting certificate verify locations)', message):
         return ('The HTTPS certificate bundle could not be loaded. '
                 'Restart I-DS and use the repaired installer if this repeats. TLS verification remains enabled.')
@@ -2096,6 +2098,7 @@ class DownloadThread(QThread):
         self.final_probe = {}
         self.resolved_media_url = ''
         self.current_stage = 'download'
+        self.received_media_bytes = False
 
     def set_speed_limit(self, bytes_per_second):
         self.speed_limit_bps = max(0, int(bytes_per_second or 0))
@@ -2145,9 +2148,10 @@ class DownloadThread(QThread):
             speed_value = max(0.0, finite_number(d.get('speed')) or 0.0)
             eta_value = finite_number(d.get('eta'))
             self.metrics.emit(self.id, downloaded_value, total_value, speed_value, int(eta_value) if eta_value is not None else None)
-            raw_path = d.get('filename') if isinstance(d, dict) else None
-            if raw_path:
-                self.temporary_paths.add(str(raw_path))
+            self.received_media_bytes = self.received_media_bytes or downloaded_value > 0
+            for raw_path in (d.get('tmpfilename'), d.get('filename')):
+                if raw_path:
+                    self.temporary_paths.add(str(raw_path))
             if snapshot['total'] != "N/A":
                 self.size_updated.emit(self.id, snapshot['filename'], snapshot['total'])
             self.status.emit(self.id, download_status)
@@ -2156,6 +2160,7 @@ class DownloadThread(QThread):
                 snapshot['total'], snapshot['speed'], snapshot['eta'], snapshot['status']
             )
         elif status == 'finished':
+            self.received_media_bytes = True
             info_dict = d.get('info_dict') if isinstance(d.get('info_dict'), dict) else {}
             intermediate = info_dict.get('_filename') or d.get('filename', '')
             if intermediate:
@@ -2168,6 +2173,8 @@ class DownloadThread(QThread):
             )
 
     def run(self):
+        first_failure_summary = ''
+        retry_label = ''
         try:
             profile = output_profile(self.profile_name)
             preexisting = {str(path.resolve()) for path in Path(self.save_dir).glob(f'*.{profile.extension}')}
@@ -2186,7 +2193,13 @@ class DownloadThread(QThread):
             except Exception as first_error:
                 if self.cancelled or self.paused or self.isInterruptionRequested():
                     raise
+                # Do not restart a transfer with another stream/client after bytes arrived.
+                # A retry could discard progress or mask the original server error.
+                if self.received_media_bytes or self.temporary_paths:
+                    raise
+                first_failure_summary = customer_extraction_error(first_error)
                 if should_retry_public_youtube_403(first_error, self.url, self.outtmpl, self.id):
+                    retry_label = 'Alternate attempt'
                     # Distinct per-job output avoids mixing old client .part ranges.
                     alternate_template = alternate_youtube_output_template(self.outtmpl, self.id)
                     self.status.emit(self.id, 'YouTube stream rejected; trying one alternate public client')
@@ -2206,11 +2219,13 @@ class DownloadThread(QThread):
                 elif (is_format_selection_error(first_error) and not self.temporary_paths
                       and not is_authentication_extraction_error(first_error)
                       and not re.search(r'(?i)\b(?:DRM|geo.restricted|forbidden)\b', str(first_error))):
+                    retry_label = 'Stream refresh'
                     self.status.emit(self.id, 'Refreshing available streams once')
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         self.ydl = ydl
                         info = ydl.extract_info(self.url, download=True)
                 elif should_retry_authenticated_extraction(first_error, self.url, self.app_config):
+                    retry_label = 'Authenticated retry'
                     self.status.emit(self.id, 'Authentication required; retrying once')
                     retry_base = build_download_options(
                         self.profile_name, self.outtmpl, self.requested_height, self.metadata,
@@ -2274,7 +2289,13 @@ class DownloadThread(QThread):
             self.status.emit(self.id, 'Cancelled')
             self.finished.emit(self.id, False, 'Cancelled', "")
         except Exception as e:
-            summary = f"{self.current_stage.capitalize()} failure: {customer_extraction_error(e)}"
+            detail = customer_extraction_error(e)
+            if retry_label:
+                # Preserve the primary cause if the bounded retry fails for a different reason.
+                detail = f"{first_failure_summary} {retry_label} also failed: {detail}"
+            if self.received_media_bytes and self.current_stage == "download":
+                detail = f"Transfer stopped after receiving data; resumability is not confirmed. {detail}"
+            summary = f"{self.current_stage.capitalize()} failure: {detail}"
             self.status.emit(self.id, 'Failed')
             self.finished.emit(self.id, False, summary, "")
         finally:
@@ -2601,7 +2622,8 @@ class DownloadProgressPopup(QDialog):
         self.time_lbl = QLabel("Calculating...")
         status_layout.addRow("Time left", self.time_lbl)
 
-        status_layout.addRow("Resume capability", QLabel("Yes"))
+        self.resume_lbl = QLabel("Depends on source")
+        status_layout.addRow("Resume capability", self.resume_lbl)
         status_tab.setLayout(status_layout)
 
         speed_layout = QFormLayout()
@@ -2730,6 +2752,13 @@ class DownloadProgressPopup(QDialog):
             self.pause_btn.setEnabled(False)
         terminal = normalized in {JobState.FAILED.value, JobState.CANCELLED.value, JobState.COMPLETED.value}
         self.cancel_btn.setText("Close" if terminal else "Cancel")
+        if normalized in {JobState.FAILED.value, JobState.CANCELLED.value}:
+            label = normalized.capitalize()
+            self.status_lbl.setText(label)
+            self.speed_lbl.setText("0 B/s")
+            self.time_lbl.setText("N/A")
+            self.resume_lbl.setText("Not verified")
+            self.setWindowTitle(f"{label} - {self.filename}")
 
     def persist_keep_open_preference(self, checked):
         if self.app_config:
@@ -4472,6 +4501,13 @@ class StratrumDownloadStudio(QMainWindow):
             else:
                 cancelled = str(error_msg).lower() == 'cancelled'
                 state = JobState.CANCELLED if cancelled else JobState.FAILED
+                failed_thread = d.get("thread")
+                if failed_thread is not None:
+                    d["job"].temporary_paths = sorted(str(path) for path in failed_thread.temporary_paths)
+                d["job"].speed = 0.0
+                d["job"].eta = None
+                self.table.setItem(d["row"], 4, QTableWidgetItem("N/A"))
+                self.table.setItem(d["row"], 5, QTableWidgetItem("0 B/s"))
                 self.download_manager.set_state(id, state, error_msg)
                 if bar: bar.setFormat("Cancelled" if cancelled else f"Failed: {clean_error_summary(error_msg)}")
                 if id in self.popups:
@@ -4656,15 +4692,36 @@ def run_plan_diagnostic(args):
     return 0 if result['ok'] else 1
 
 
+def acquire_desktop_lock(root):
+    """One desktop writer per user data root, independent of executable path."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(root / "desktop.lock"))
+    lock.setStaleLockTime(0)  # Long-running downloads must not expire the lock.
+    return lock if lock.tryLock(0) else None
+
+
 def main(argv=None):
-    runtime_config = initialize_runtime()
     app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
-    app.setStyleSheet(MODERN_STYLE)
-    app.setStyle("Fusion")
-    app.setFont(QFont("Segoe UI", 10))
-    window = StratrumDownloadStudio(runtime_config)
-    window.show()
-    return app.exec()
+    root = default_app_data_root()
+    try:
+        desktop_lock = acquire_desktop_lock(root)
+    except OSError:
+        desktop_lock = None
+    if desktop_lock is None:
+        QMessageBox.information(None, APP_NAME,
+                                "I-DS is already running or its data folder is locked. Open the existing window or tray icon.")
+        return 0
+    try:
+        runtime_config = initialize_runtime(app_data_root=root)
+        app.setStyleSheet(MODERN_STYLE)
+        app.setStyle("Fusion")
+        app.setFont(QFont("Segoe UI", 10))
+        window = StratrumDownloadStudio(runtime_config)
+        window.show()
+        return app.exec()
+    finally:
+        desktop_lock.unlock()
 
 
 if __name__ == "__main__":

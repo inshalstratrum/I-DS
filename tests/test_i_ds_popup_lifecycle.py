@@ -137,3 +137,56 @@ def test_completed_file_close_closes_progress_once_and_preserves_manager(tmp_pat
             window.tray_icon.hide()
             window.hide()
     """, tmp_path)
+
+
+def test_failed_popup_never_displays_live_transfer(tmp_path):
+    _run_qt_check("""
+        from PyQt6.QtWidgets import QApplication
+        import stratum_download_studio as s
+        app = QApplication.instance() or QApplication([])
+        popup = s.DownloadProgressPopup("fixture.mp4", "https://example.org/fixture")
+        popup.update_stats("fixture.mp4", 1, "10 MB", "1000 MB", "9 MB/s", "00:01:45", "Downloading")
+        popup.show()
+        app.processEvents()
+        popup.set_job_state("failed")
+        app.processEvents()
+        assert popup.status_lbl.text() == "Failed"
+        assert popup.speed_lbl.text() == "0 B/s"
+        assert popup.time_lbl.text() == "N/A"
+        assert popup.resume_lbl.text() == "Not verified"
+        assert popup.progress_bar.value() == 1
+        assert popup.windowTitle().startswith("Failed -")
+        assert not popup.pause_btn.isEnabled()
+        assert popup.cancel_btn.text() == "Close"
+        popup.cancel_btn.click()
+        assert not popup.isVisible()
+    """, tmp_path)
+
+
+def test_duplicate_desktop_prevents_runtime_writes(tmp_path):
+    _run_qt_check("""
+        import subprocess, sys
+        from pathlib import Path
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+        import stratum_download_studio as s
+        app = QApplication.instance() or QApplication([])
+        root = Path(sys.argv[1])
+        lock = s.acquire_desktop_lock(root)
+        assert lock is not None
+        try:
+            code = "from PyQt6.QtCore import QCoreApplication; import sys; import stratum_download_studio as s; app=QCoreApplication([]); assert s.acquire_desktop_lock(sys.argv[1]) is None"
+            result = subprocess.run([sys.executable, "-c", code, str(root)], capture_output=True, text=True, timeout=20)
+            assert result.returncode == 0, result.stderr
+            s.default_app_data_root = lambda: root
+            s.initialize_runtime = lambda **kw: (_ for _ in ()).throw(AssertionError("duplicate wrote runtime"))
+            notices = []
+            QMessageBox.information = lambda *args: notices.append(args[2])
+            assert s.main([]) == 0
+            assert notices and "already running" in notices[0]
+            assert not (root / "config").exists()
+        finally:
+            lock.unlock()
+        fresh = s.acquire_desktop_lock(root)
+        assert fresh is not None
+        fresh.unlock()
+    """, tmp_path)
