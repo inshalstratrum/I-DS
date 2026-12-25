@@ -1040,7 +1040,7 @@ def test_profile_options_use_real_postprocessors(tmp_path):
 def test_mp4_prefers_complete_h264_aac_and_converts_when_only_hevc_exists():
     selector = stratrum_download_studio.build_format_selector('MP4', 1080)
     alternatives = selector.split('/')
-    assert 'best[height<=1080][ext=mp4][vcodec^=avc][acodec^=mp4a]' == alternatives[0]
+    assert 'bestvideo*[height<=1080][ext=mp4][vcodec^=avc]+bestaudio[ext=m4a][acodec^=mp4a]' == alternatives[0]
     assert '[vcodec^=avc]' in selector and '[acodec^=mp4a]' in selector
     assert 'hev' not in selector.lower() and 'h265' not in selector.lower()
     compatible = {'formats': [
@@ -1060,7 +1060,7 @@ def test_mp4_prefers_complete_h264_aac_and_converts_when_only_hevc_exists():
 
 def test_webm_selector_uses_valid_codecs_and_incompatible_sources_convert():
     selector = stratrum_download_studio.build_format_selector('WEBM', 720)
-    assert selector.split('/')[0] == 'best[height<=720][ext=webm][vcodec^=vp9][acodec^=opus]'
+    assert selector.split('/')[0] == 'bestvideo*[height<=720][ext=webm][vcodec^=vp9]+bestaudio[ext=webm][acodec^=opus]'
     assert '[vcodec^=vp9]' in selector and '[acodec^=opus]' in selector
     compatible = {'formats': [
         {'ext': 'webm', 'vcodec': 'vp9', 'height': 720, 'acodec': 'none'},

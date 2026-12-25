@@ -35,3 +35,48 @@ def test_split_streams_above_requested_height_can_be_selected():
 def test_actionable_errors_are_safe():
     assert "compatible playable stream" in studio.customer_extraction_error("Requested format is not available")
     assert "TLS verification remains enabled" in studio.customer_extraction_error("curl: (77) error setting certificate verify locations")
+
+def test_720p_split_is_preferred_to_360p_combined():
+    formats = [
+        {"format_id": "audio", "protocol": "https", "vcodec": "none", "acodec": "mp4a.40.2", "ext": "m4a"},
+        {"format_id": "low", "protocol": "https", "height": 360, "vcodec": "avc1", "acodec": "mp4a.40.2", "ext": "mp4"},
+        {"format_id": "high", "protocol": "https", "height": 720, "vcodec": "avc1", "acodec": "none", "ext": "mp4"},
+    ]
+    with studio.yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        selected = ydl._select_formats(formats, ydl.build_format_selector(studio.build_format_selector("MP4", 720)))
+    assert selected[0]["format_id"] == "high+audio"
+    assert selected[0]["height"] == 720
+
+
+def test_plan_diagnostic_uses_worker_selector_without_downloading(monkeypatch):
+    calls = []
+    class FakeYDL:
+        def __init__(self, options):
+            assert options["skip_download"] is True
+            assert options["format"] == studio.build_format_selector("MP4", 720)
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def extract_info(self, url, download):
+            calls.append(download)
+            return {"format_id": "video+audio", "height": 720, "formats": [{"vcodec": "avc1", "acodec": "none"}]}
+    monkeypatch.setattr(studio.yt_dlp, "YoutubeDL", FakeYDL)
+    result = studio.inspect_download_plan("https://example.com/media", "MP4", 720)
+    assert calls == [False] and result["selected_height"] == 720
+
+
+def test_format_retry_is_bounded_before_output(tmp_path, monkeypatch):
+    attempts = []
+    class FakeYDL:
+        def __init__(self, options): pass
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def extract_info(self, url, download):
+            attempts.append(download)
+            raise RuntimeError("Requested format is not available")
+    monkeypatch.setattr(studio.yt_dlp, "YoutubeDL", FakeYDL)
+    results = []
+    worker = studio.DownloadThread("12345678", "https://example.com/media", str(tmp_path / "file-12345678.%(ext)s"), "", "MP4", save_dir=tmp_path)
+    worker.finished.connect(lambda *result: results.append(result))
+    worker.run()
+    assert attempts == [True, True]
+    assert results and results[0][1] is False

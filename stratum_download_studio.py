@@ -917,24 +917,33 @@ def build_format_selector(profile_name, height=None):
     if profile.media_kind == 'audio':
         return 'bestaudio/best'
     height_filter = f'[height<={int(height)}]' if height else ''
+    # Prefer the best compatible video at the requested quality, even when
+    # a lower-resolution combined file is also offered.
+    fallback = f'bestvideo*{height_filter}+bestaudio/best{height_filter}'
+    if height:
+        fallback += '/bestvideo+bestaudio/best'
     if profile.extension == 'mp4':
         return (
+            f'bestvideo*{height_filter}[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a][acodec^=mp4a]/'
+            f'bestvideo*{height_filter}[ext=mp4][vcodec^=h264]+bestaudio[ext=m4a][acodec^=aac]/'
             f'best{height_filter}[ext=mp4][vcodec^=avc][acodec^=mp4a]/'
             f'best{height_filter}[ext=mp4][vcodec^=h264][acodec^=aac]/'
-            f'bestvideo{height_filter}[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a][acodec^=mp4a]/'
-            f'bestvideo{height_filter}[ext=mp4][vcodec^=h264]+bestaudio[ext=m4a][acodec^=aac]/'
-            f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
+            + fallback
         )
     if profile.extension == 'webm':
         return (
+            f'bestvideo*{height_filter}[ext=webm][vcodec^=vp9]+bestaudio[ext=webm][acodec^=opus]/'
+            f'bestvideo*{height_filter}[ext=webm][vcodec^=vp8]+bestaudio[ext=webm][acodec^=vorbis]/'
+            f'bestvideo*{height_filter}[ext=webm][vcodec^=av01]+bestaudio[ext=webm][acodec^=opus]/'
             f'best{height_filter}[ext=webm][vcodec^=vp9][acodec^=opus]/'
             f'best{height_filter}[ext=webm][vcodec^=vp8][acodec^=vorbis]/'
-            f'bestvideo{height_filter}[ext=webm][vcodec^=vp9]+bestaudio[ext=webm][acodec^=opus]/'
-            f'bestvideo{height_filter}[ext=webm][vcodec^=vp8]+bestaudio[ext=webm][acodec^=vorbis]/'
-            f'bestvideo{height_filter}[ext=webm][vcodec^=av01]+bestaudio[ext=webm][acodec^=opus]/'
-            f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
+            + fallback
         )
-    return f'bestvideo{height_filter}+bestaudio/best{height_filter}/bestvideo+bestaudio/best'
+    return fallback
+
+
+def is_format_selection_error(error):
+    return bool(re.search(r'(?i)(?:requested format is not available|no video formats found)', str(error or '')))
 
 
 def build_download_options(profile_name, outtmpl, height=None, metadata=None,
@@ -2189,6 +2198,13 @@ class DownloadThread(QThread):
                         'youtube': {'player_client': ['android']},
                     }
                     with yt_dlp.YoutubeDL(retry_options) as ydl:
+                        self.ydl = ydl
+                        info = ydl.extract_info(self.url, download=True)
+                elif (is_format_selection_error(first_error) and not self.temporary_paths
+                      and not is_authentication_extraction_error(first_error)
+                      and not re.search(r'(?i)\b(?:DRM|geo.restricted|forbidden)\b', str(first_error))):
+                    self.status.emit(self.id, 'Refreshing available streams once')
+                    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         self.ydl = ydl
                         info = ydl.extract_info(self.url, download=True)
                 elif should_retry_authenticated_extraction(first_error, self.url, self.app_config):
@@ -4601,6 +4617,42 @@ class StratrumDownloadStudio(QMainWindow):
                 except (OSError, ValueError):
                     QMessageBox.warning(self, "Error", "The converted output can no longer be located safely.")
 
+def inspect_download_plan(url, profile_name, requested_height=None):
+    """Read format metadata using the actual worker options, never download media."""
+    valid, _ = validate_url(url)
+    if not valid:
+        raise ValueError('Invalid media URL')
+    options = build_download_options(profile_name, 'unused.%(ext)s', requested_height)
+    options = extraction_options_for_url(options, url)
+    options.update(skip_download=True, quiet=True, no_warnings=True)
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=False)
+    formats = info.get('formats') or []
+    return {
+        'ok': True,
+        'profile': profile_name,
+        'requested_height': requested_height,
+        'selected_height': info.get('height'),
+        'selected_format_id': info.get('format_id'),
+        'playable_format_count': sum(
+            item.get('vcodec') not in (None, 'none') or item.get('acodec') not in (None, 'none')
+            for item in formats),
+    }
+
+
+def run_plan_diagnostic(args):
+    # Explicit private diagnostic only. Do not start the desktop or touch user history.
+    if len(args) != 4:
+        return 2
+    url, profile, height, output = args
+    try:
+        result = inspect_download_plan(url, profile, int(height) if height != 'best' else None)
+    except Exception as error:
+        result = {'ok': False, 'error': customer_extraction_error(error)}
+    atomic_write_json(Path(output), result)
+    return 0 if result['ok'] else 1
+
+
 def main(argv=None):
     runtime_config = initialize_runtime()
     app = QApplication.instance() or QApplication(list(argv) if argv is not None else sys.argv)
@@ -4613,4 +4665,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == '--inspect-download-plan':
+        sys.exit(run_plan_diagnostic(sys.argv[2:]))
     sys.exit(main())
