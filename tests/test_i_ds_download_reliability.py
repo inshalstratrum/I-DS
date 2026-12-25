@@ -80,3 +80,14 @@ def test_format_retry_is_bounded_before_output(tmp_path, monkeypatch):
     worker.run()
     assert attempts == [True, True]
     assert results and results[0][1] is False
+
+def test_split_audio_with_unknown_codec_does_not_force_lower_combined_stream():
+    formats = [
+        {"format_id": "aud", "protocol": "m3u8_native", "vcodec": "none", "acodec": None, "ext": "mp4"},
+        {"format_id": "low", "protocol": "m3u8_native", "height": 360, "vcodec": "avc1", "acodec": "mp4a.40.2", "ext": "mp4"},
+        {"format_id": "high", "protocol": "m3u8_native", "height": 720, "vcodec": "avc1", "acodec": "none", "ext": "mp4"},
+    ]
+    with studio.yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+        result = ydl._select_formats(formats, ydl.build_format_selector(studio.build_format_selector("MP4", 720)))
+    assert result[0]["format_id"] == "high+aud"
+    assert result[0]["height"] == 720

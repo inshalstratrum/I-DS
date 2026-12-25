@@ -919,14 +919,16 @@ def build_format_selector(profile_name, height=None):
     height_filter = f'[height<={int(height)}]' if height else ''
     # Prefer the best compatible video at the requested quality, even when
     # a lower-resolution combined file is also offered.
-    fallback = f'bestvideo*{height_filter}+bestaudio/best{height_filter}'
+    split_fallback = f'bestvideo*{height_filter}+bestaudio/'
+    fallback = f'best{height_filter}'
     if height:
         fallback += '/bestvideo+bestaudio/best'
     if profile.extension == 'mp4':
         return (
             f'bestvideo*{height_filter}[ext=mp4][vcodec^=avc]+bestaudio[ext=m4a][acodec^=mp4a]/'
             f'bestvideo*{height_filter}[ext=mp4][vcodec^=h264]+bestaudio[ext=m4a][acodec^=aac]/'
-            f'best{height_filter}[ext=mp4][vcodec^=avc][acodec^=mp4a]/'
+            + split_fallback
+            + f'best{height_filter}[ext=mp4][vcodec^=avc][acodec^=mp4a]/'
             f'best{height_filter}[ext=mp4][vcodec^=h264][acodec^=aac]/'
             + fallback
         )
@@ -935,11 +937,12 @@ def build_format_selector(profile_name, height=None):
             f'bestvideo*{height_filter}[ext=webm][vcodec^=vp9]+bestaudio[ext=webm][acodec^=opus]/'
             f'bestvideo*{height_filter}[ext=webm][vcodec^=vp8]+bestaudio[ext=webm][acodec^=vorbis]/'
             f'bestvideo*{height_filter}[ext=webm][vcodec^=av01]+bestaudio[ext=webm][acodec^=opus]/'
-            f'best{height_filter}[ext=webm][vcodec^=vp9][acodec^=opus]/'
+            + split_fallback
+            + f'best{height_filter}[ext=webm][vcodec^=vp9][acodec^=opus]/'
             f'best{height_filter}[ext=webm][vcodec^=vp8][acodec^=vorbis]/'
             + fallback
         )
-    return fallback
+    return split_fallback + fallback
 
 
 def is_format_selection_error(error):
