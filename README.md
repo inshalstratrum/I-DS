@@ -1,4 +1,6 @@
-# ⚡ Stratum Download Studio
+# I-DS — I.os Download Support
+
+**Formerly Stratum Download Studio · Tool by InShaLIve.os**
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![GUI: PyQt6](https://img.shields.io/badge/GUI-PyQt6-green.svg)](https://riverbankcomputing.com/software/pyqt/)
@@ -11,12 +13,12 @@ An advanced, open-source **desktop Internet Download Manager (IDM)** alternative
 ## Release status
 
 - **Public `main` is the v1.0.0 release snapshot**, published in October 2026 (development ran from July 2026; the release was squash-published to `main`).
-- **Active beta development lives on [PR #1](https://github.com/inshalstratrum/Stratum-Download-Studio/pull/1)** (`feature/i-ds-foundation`, "I-DS beta"): native Windows Qt file downloads, improved Chrome/Edge interception, and installer UX fixes. That PR is a **draft and unmerged**; it is not part of the v1.0.0 release and its features are not yet documented as shipped.
+- **I-DS beta development lives on [PR #1](https://github.com/inshalstratrum/I-DS/pull/1)** (`feature/i-ds-foundation`, "I-DS beta"): native Windows Qt file downloads, improved Chrome/Edge interception, and installer UX fixes. That PR is a **draft and unmerged**; it is not part of the v1.0.0 release and its features are not part of the stable release. The latest source checkpoint is `f31f6ff`; the recorded December 26 gate passed 353 Python and 52 JavaScript tests, with isolated installed-app QA. That private candidate is not a public installer; real-world acceptance and redistribution checks remain open.
 - Detailed phase-by-phase history, audits, and handoff notes are in [`docs/`](docs/), including [`docs/CURRENT_STATE.md`](docs/CURRENT_STATE.md).
 
 ## Why this exists
 
-Browser downloads and video saving remain awkward: browsers offer limited queueing, no segmented acceleration, and unreliable media capture on complex sites. Stratum pairs a desktop download manager with native browser extensions and the yt-dlp engine, so a click in the browser hands off to an accelerated, resumable, locally controlled download with optional FFmpeg post-processing.
+Browser downloads and video saving remain awkward: browsers offer limited queueing, no segmented acceleration, and unreliable media capture on complex sites. The legacy Stratum release pairs a desktop download manager with native browser extensions and the yt-dlp engine, so a click in the browser hands off to an accelerated, resumable, locally controlled download with optional FFmpeg post-processing.
 
 ## My role
 
@@ -51,7 +53,7 @@ I defined the product requirements (accelerated segmented downloading, browser h
 ## 📂 Repository Structure
 
 ```
-Stratum-Download-Studio/
+I-DS/
 ├── stratum_download_studio.py     # Main PyQt6 desktop application
 ├── stratum_dependency_policy.py   # Secure dependency isolation and yt-dlp bridge
 ├── StratumDownloadStudio.pyw      # Windowless launcher entrypoint
@@ -81,8 +83,8 @@ Stratum-Download-Studio/
 Clone the repository and install requirements:
 
 ```bash
-git clone https://github.com/inshalstratrum/Stratum-Download-Studio.git
-cd Stratum-Download-Studio
+git clone https://github.com/inshalstratrum/I-DS.git
+cd I-DS
 pip install -r requirements.txt
 ```
 
@@ -101,7 +103,7 @@ python stratum_download_studio.py
 1. Open `chrome://extensions` in your browser.
 2. Enable **Developer mode** (toggle in top right).
 3. Click **Load unpacked** and select the `browser_extension/` folder from this repository.
-4. Pin the Stratum extension to your toolbar.
+4. Pin the legacy Stratum extension to your toolbar.
 
 ### Mozilla Firefox
 1. Open `about:debugging#/runtime/this-firefox` in Firefox.
@@ -140,7 +142,7 @@ These suites have **not been re-executed** as part of this documentation update,
 - **Windows-first**: the one-click launcher targets Windows; other platforms run via `python`.
 - **Developer-mode extensions**: browser extensions must be loaded unpacked (not store-signed).
 - **Packaging not rerun**: the v1.0.0 release snapshot was published without a fresh packaging run (`docs/CURRENT_STATE.md`).
-- **No CI pipeline**: tests run locally.
+- **Legacy release testing:** the v1.0.0 tests run locally; independent Windows CI exists on the separate beta branch.
 
 ## Upstream projects & attribution
 
